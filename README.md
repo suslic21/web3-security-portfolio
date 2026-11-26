@@ -13,19 +13,19 @@
 
 ---
 
-## Core Focus Areas
-- **Perps, Orderbooks & Lending Math:** Quantum/decimal normalization, collateralization invariants, bad-debt & liquidation caps.
-- **DeFi Strategy Vaults & Cross-Chain Accounting:** Hub-and-spoke AUM snapshots, ERC-4626 share pricing, virtual offsets, bridge settlement & delta checks.
+## Core Focus Areas & Multi-Stack Verification
+- **Perps, Orderbooks & Lending Math:** Quantum/decimal normalization, collateralization invariants, bad-debt & liquidation caps (`Solidity`, `Go`).
+- **DeFi Strategy Vaults & Cross-Chain Accounting:** Hub-and-spoke AUM snapshots, ERC-4626 share pricing, virtual offsets, bridge settlement, **Foundry Stateful Handler Invariant Fuzzing**.
 - **DEX Routing, AMM Hooks & Reentrancy:** Cross-contract balance-delta inflation, Uniswap v4 hooks, adapter/swap slippage bypasses.
-- **Signatures & Access Control:** EIP-712 / EIP-2612 / ERC-1271 signature scoping, Merkle-whitelisted execution, privilege separation.
-- **Reproducible Verification:** Self-contained `Foundry` (`forge test`) exploit + remediation test suites.
+- **Signatures & SDK Security (`TypeScript` / `Node.js` / `Solidity`):** EIP-712 `domain.chainId` validation, EIP-2612 / ERC-1271 scoping, Merkle-whitelisted execution.
+- **Sample Audit Deliverable:** See [docs/PUBLIC_AUDIT_SAMPLE.md](docs/PUBLIC_AUDIT_SAMPLE.md) for a commercial-format security review sample (architecture, trust boundaries, invariants, findings).
 
 ---
 
-## Public Foundry PoC Reproductions (6 Suites / 12 Tests — Zero Live Disclosures)
-All reproductions below are standalone minimal models of **publicly disclosed, patched, or standard DeFi vulnerability classes** (inspired by public post-fix audit disclosures such as *ChainSecurity / OpenZeppelin* public reports), engineered to prove both the exploit path and the exact remediation without exposing any undisclosed bounty targets.
+## Public PoC & Invariant Test Suites (`7` Foundry Suites / `13` Tests + Node.js Test)
+All reproductions below are standalone minimal models of **publicly disclosed, patched, or standard DeFi/Web3 vulnerability classes** (inspired by public post-fix audit disclosures such as *ChainSecurity / OpenZeppelin* public reports), engineered to prove both the exploit path and remediation without exposing any undisclosed bounty targets.
 
-| # | Vulnerability Class | Impact | PoC Contract | Test Suite |
+| # | Vulnerability Class / Suite | Impact / Coverage | Implementation | Test Suite |
 |---|---|---|---|---|
 | 01 | **Cross-Contract Reentrancy During Swap / Bridge Settlement** | Up to 50% AUM swap slippage masked by mid-tx bridged inflow | [Case01_CrossContractSlippageBypass.sol](src/Case01_CrossContractSlippageBypass.sol) | [Case01_CrossContractSlippageBypass.t.sol](test/Case01_CrossContractSlippageBypass.t.sol) |
 | 02 | **Accounting Reentrancy Resets Before/After Delta to Zero** | Unbacked debt / slippage check bypassed completely | [Case02_AccountingReentrancyZeroDelta.sol](src/Case02_AccountingReentrancyZeroDelta.sol) | [Case02_AccountingReentrancyZeroDelta.t.sol](test/Case02_AccountingReentrancyZeroDelta.t.sol) |
@@ -33,22 +33,25 @@ All reproductions below are standalone minimal models of **publicly disclosed, p
 | 04 | **ERC-4626 First-Depositor Share Inflation via Donation** | First depositor rounds victim shares to `0` and steals deposit | [Case04_VaultShareInflation.sol](src/Case04_VaultShareInflation.sol) | [Case04_VaultShareInflation.t.sol](test/Case04_VaultShareInflation.t.sol) |
 | 05 | **Cross-Chain Snapshot Overwrite on Same-Timestamp L2 Blocks** | Older block's higher AUM overwrites drawdown within same second | [Case05_StaleSnapshotOverwrite.sol](src/Case05_StaleSnapshotOverwrite.sol) | [Case05_StaleSnapshotOverwrite.t.sol](test/Case05_StaleSnapshotOverwrite.t.sol) |
 | 06 | **Token Decimal Scaling Mismatch in Collateral Admission** | `$1` of 18-dec collateral backs `$100k+` of 6-dec debt | [Case06_DecimalScalingMismatch.sol](src/Case06_DecimalScalingMismatch.sol) | [Case06_DecimalScalingMismatch.t.sol](test/Case06_DecimalScalingMismatch.t.sol) |
+| 07 | **Stateful Vault Solvency & Performance Fee Invariant Fuzzing** | `256` runs / `128,000` randomized handler calls (`0` reverts) | [Case07_VaultStatefulInvariant.sol](src/Case07_VaultStatefulInvariant.sol) | [Case07_VaultStatefulInvariant.t.sol](test/Case07_VaultStatefulInvariant.t.sol) |
+| 08 | **Multi-Stack (`Node.js` / `TS`): EIP-712 `chainId` Domain Scoping** | Arbitrum-configured signer blindly signs Mainnet ERC-2612 Permit | — | [eip712_domain_scope.test.mjs](multi-stack/eip712_domain_scope.test.mjs) |
 
 ---
 
 ## Quick Start
 
-Zero external dependencies are required — run directly with Foundry:
+Zero external dependencies are required — run directly with Foundry and Node.js:
 
 ```bash
 git clone https://github.com/suslic21/web3-security-portfolio.git
 cd web3-security-portfolio
-forge test -vv
-```
 
-Every suite includes:
-- `test_Exploit_*`: reproduces the vulnerability against the unpatched implementation.
-- `test_Fix_*`: verifies the remediation blocks the exploit while preserving valid flows.
+# Run all 7 Foundry suites (12 unit exploit/fix tests + 128,000 stateful invariant fuzz calls)
+forge test -vv
+
+# Run Node.js EIP-712 domain-scoping security test
+node --test multi-stack/eip712_domain_scope.test.mjs
+```
 
 ---
 
@@ -83,3 +86,10 @@ Every suite includes:
 - **Root Cause:** Comparing WAD-normalized collateral value (`1e18`) directly against raw 6-decimal debt units introduces a `10^12` precision mismatch.
 - **Attack Path:** Posting `$1` of 18-decimal collateral allows borrowing `$100,000+` (`100_000e6 = 1e11 < 0.8e18`) in 6-decimal USDC debt.
 - **Fix:** Normalize both collateral and debt amounts to `1e18` WAD before enforcing LTV bounds.
+
+### 07. Stateful Vault Solvency & Performance Fee Invariant Fuzzing
+- **Focus:** Randomized multi-actor handler sequences (`actorDeposit`, `actorRedeem`, `accrueYield`, `triggerFeeMint`) over `256` runs / `128,000` calls verifying strict share conservation and asset solvency (`redeemableByAll <= totalAssets + 1`).
+
+### 08. Multi-Stack EIP-712 `chainId` & `primaryType` Scoping (`Node.js`)
+- **Root Cause:** Signing wallets/SDK clients without verifying `typedData.domain.chainId` against the configured EVM network ID lets an Arbitrum (`eip155:42161`) session sign an Ethereum Mainnet (`chainId: 1`) ERC-2612 Permit.
+- **Fix:** Enforce exact `domain.chainId` match against `networkId` and allowlist `primaryType` before calling `signTypedData`.
