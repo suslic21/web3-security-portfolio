@@ -1,7 +1,7 @@
 # Web3 Security Research & Foundry PoC Portfolio
 
 **Researcher:** Svyatoslav (`suslic21`)  
-**Role Focus:** Async / Task-Based Contractor, Junior/Associate Smart Contract Auditor, Triage & Contest Reviewer (text-only / GitHub / Telegram — no calls / no fixed schedule)  
+**Role Focus:** Async / Task-Based Smart Contract Security Researcher & Auditor (Solidity, Foundry, TypeScript; GitHub / Telegram — text-first / deadline-based)  
 **Contact:** Telegram [@Suslic210311](https://t.me/Suslic210311)
 
 ---
@@ -22,7 +22,7 @@
 
 ---
 
-## Public PoC & Invariant Test Suites (`7` Foundry Suites / `13` Tests + Node.js Test)
+## Public PoC & Invariant Test Suites (`9` Foundry Suites / `17` Tests + Node.js Test)
 All reproductions below are standalone minimal models of **publicly disclosed, patched, or standard DeFi/Web3 vulnerability classes** (inspired by public post-fix audit disclosures such as *ChainSecurity / OpenZeppelin* public reports), engineered to prove both the exploit path and remediation without exposing any undisclosed bounty targets.
 
 | # | Vulnerability Class / Suite | Impact / Coverage | Implementation | Test Suite |
@@ -35,6 +35,8 @@ All reproductions below are standalone minimal models of **publicly disclosed, p
 | 06 | **Token Decimal Scaling Mismatch in Collateral Admission** | `$1` of 18-dec collateral backs `$100k+` of 6-dec debt | [Case06_DecimalScalingMismatch.sol](src/Case06_DecimalScalingMismatch.sol) | [Case06_DecimalScalingMismatch.t.sol](test/Case06_DecimalScalingMismatch.t.sol) |
 | 07 | **Stateful Vault Solvency & Performance Fee Invariant Fuzzing** | `256` runs / `128,000` randomized handler calls (`0` reverts) | [Case07_VaultStatefulInvariant.sol](src/Case07_VaultStatefulInvariant.sol) | [Case07_VaultStatefulInvariant.t.sol](test/Case07_VaultStatefulInvariant.t.sol) |
 | 08 | **Multi-Stack (`Node.js` / `TS`): EIP-712 `chainId` Domain Scoping** | Arbitrum-configured signer blindly signs Mainnet ERC-2612 Permit | — | [eip712_domain_scope.test.mjs](multi-stack/eip712_domain_scope.test.mjs) |
+| 09 | **Uncapped Liquidation Bonus & Bad-Debt Insolvency Drain** | Underwater self-liquidation drains pooled LP collateral | [Case09_LiquidationBadDebtDrain.sol](src/Case09_LiquidationBadDebtDrain.sol) | [Case09_LiquidationBadDebtDrain.t.sol](test/Case09_LiquidationBadDebtDrain.t.sol) |
+| 10 | **AMM Spot Reserve Oracle Manipulation Draining Lending Pool** | Single-tx spot spike inflates collateral `9x` to drain pool | [Case10_OracleReserveManipulation.sol](src/Case10_OracleReserveManipulation.sol) | [Case10_OracleReserveManipulation.t.sol](test/Case10_OracleReserveManipulation.t.sol) |
 
 ---
 
@@ -46,7 +48,7 @@ Zero external dependencies are required — run directly with Foundry and Node.j
 git clone https://github.com/suslic21/web3-security-portfolio.git
 cd web3-security-portfolio
 
-# Run all 7 Foundry suites (12 unit exploit/fix tests + 128,000 stateful invariant fuzz calls)
+# Run all 9 Foundry suites (16 unit exploit/fix tests + 128,000 stateful invariant fuzz calls)
 forge test -vv
 
 # Run Node.js EIP-712 domain-scoping security test
@@ -93,3 +95,13 @@ node --test multi-stack/eip712_domain_scope.test.mjs
 ### 08. Multi-Stack EIP-712 `chainId` & `primaryType` Scoping (`Node.js`)
 - **Root Cause:** Signing wallets/SDK clients without verifying `typedData.domain.chainId` against the configured EVM network ID lets an Arbitrum (`eip155:42161`) session sign an Ethereum Mainnet (`chainId: 1`) ERC-2612 Permit.
 - **Fix:** Enforce exact `domain.chainId` match against `networkId` and allowlist `primaryType` before calling `signTypedData`.
+
+### 09. Uncapped Liquidation Bonus & Bad-Debt Insolvency Drain
+- **Root Cause:** Liquidating an underwater position (`collateralValue < debt`) computes `seizeCollateral` with a 10% liquidation bonus and clamps `userCollateral` to `0` while transferring full `seizeCollateral` out of shared pool reserves.
+- **Attack Path:** An underwater borrower self-liquidates `90 USDC` debt at a `40%` collateral drop, extracting `165` collateral tokens (`65` tokens directly stolen from innocent depositors) while leaving unbacked debt.
+- **Fix:** Cap `seizeCollateral <= userCollateral`, pro-rate effective `actualRepay` when collateral is exhausted, and explicitly write off residual `totalBadDebt`.
+
+### 10. AMM Spot Reserve Oracle Manipulation Draining Lending Pool
+- **Root Cause:** Pricing collateral directly via instantaneous constant-product AMM `reserveQuote / reserveBase` lets a single-transaction swap inflate collateral valuation.
+- **Attack Path:** Flash-swapping `200k USDC` into a `100k / 100k` pool pushes spot price from `$1` to `$9`, allowing `30k` collateral to drain the entire `200k USDC` lending pool before unwinding the AMM swap.
+- **Fix:** Enforce bounded spot-vs-TWAP deviation guards (`<= 5%`) and value collateral conservatively (`min(spot, twap)`).
